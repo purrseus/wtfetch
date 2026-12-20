@@ -1,106 +1,109 @@
 # wtfetch
 
-Một công cụ system-fetch kiểu `neofetch`, viết bằng C thuần cho macOS và Linux —
-không fork subprocess, không runtime, hiển thị thông tin hệ thống thật
-bên cạnh hình ASCII hoa, dùng đúng bảng màu 16 màu của shell.
+A `neofetch`-style system fetch tool written in plain C for macOS and Linux.
+No subprocess forking, no runtime. It shows real system information next to
+an ASCII flower, using the shell's own 16-color palette.
 
-## Vì sao viết bằng C
+## Why C
 
-Không runtime, không garbage collector, khởi động gần như tức thời
-(~10ms/lần chạy). Toàn bộ dữ liệu được lấy **in-process** thông qua
-syscall/API hệ thống — không spawn bất kỳ subprocess nào (kể cả lúc lấy
-tên GPU), nên không có chi phí fork/exec như các bản neofetch gọi
-`system_profiler`, `df`, `uname`, v.v.
+No runtime, no garbage collector, and near-instant startup (~10 ms per run).
+All data is collected **in-process** through system calls and APIs. It never
+spawns a subprocess (not even to get the GPU name), so there is no fork/exec
+overhead like in neofetch variants that shell out to `system_profiler`, `df`,
+`uname`, and so on.
 
-## Nguồn dữ liệu
+## Data sources
 
-Cả hai nền tảng đều lấy dữ liệu in-process; phần phụ thuộc hệ điều hành
-nằm trong `src/sysinfo.c` (chọn bằng `#ifdef __APPLE__` / `__linux__`).
+Both platforms collect data in-process. The OS-specific code lives in
+`src/sysinfo.c` (selected with `#ifdef __APPLE__` / `__linux__`).
 
-| Mục | macOS | Linux |
+| Item | macOS | Linux |
 |---|---|---|
-| CPU | `sysctlbyname` (`machdep.cpu.*`, `hw.physicalcpu`, `hw.logicalcpu`, `hw.cpufrequency_max`) | `/proc/cpuinfo` (`model name`, cặp `physical id`/`core id`), `sysconf`, `cpufreq/cpuinfo_max_freq`; ARM/Raspberry Pi dùng `/proc/device-tree/model` |
-| GPU | IOKit — dò `IOPCIDevice` theo PCI class-code, hoặc suy ra từ tên chip trên Apple Silicon | `/sys/class/drm/card*` + `pci.ids` để dịch vendor/device ID; VRAM từ `mem_info_vram_total` (amdgpu); NVIDIA đọc `/proc/driver/nvidia`; SoC ARM hiển thị tên driver (vd. `vc4`) |
+| CPU | `sysctlbyname` (`machdep.cpu.*`, `hw.physicalcpu`, `hw.logicalcpu`, `hw.cpufrequency_max`) | `/proc/cpuinfo` (`model name`, `physical id`/`core id` pairs), `sysconf`, `cpufreq/cpuinfo_max_freq`; ARM/Raspberry Pi use `/proc/device-tree/model` |
+| GPU | IOKit: finds `IOPCIDevice` by PCI class code, or infers the name from the chip on Apple Silicon | `/sys/class/drm/card*` + `pci.ids` to translate vendor/device IDs; VRAM from `mem_info_vram_total` (amdgpu); NVIDIA reads `/proc/driver/nvidia`; ARM SoCs show the driver name (e.g. `vc4`) |
 | RAM / Swap | Mach `host_statistics64` + `vm.swapusage` | `/proc/meminfo` (`MemTotal - MemAvailable`, `SwapTotal - SwapFree`) |
-| Ổ đĩa | `getmntinfo` + `statfs`, lọc volume APFS ẩn | `/proc/self/mounts` + `statvfs`, chỉ lấy thiết bị thật (`/dev/*`, ZFS, NFS...), bỏ loop/snap và mount trùng thiết bị |
+| Drives | `getmntinfo` + `statfs`, hiding hidden APFS volumes | `/proc/self/mounts` + `statvfs`, real devices only (`/dev/*`, ZFS, NFS, ...), skipping loop/snap and duplicate mounts of the same device |
 | Uptime | `sysctl(KERN_BOOTTIME)` | `/proc/uptime` |
-| Phiên đăng nhập | `utmpx` (ưu tiên `console`) | `utmpx` (không có `console` nên lấy bản ghi cũ nhất của user, không có thì lấy thời điểm boot) |
+| Login session | `utmpx` (prefers `console`) | `utmpx` (there is no `console`, so it uses the user's oldest record, or the boot time if none) |
 
-Ghi chú: GPU tích hợp (Apple Silicon, Intel iGPU, SoC ARM) dùng chung
-bộ nhớ nên "VRAM" hiển thị là tổng RAM. Trên Linux, card rời mà không
-đọc được VRAM (vd. NVIDIA) sẽ ẩn phần dung lượng. Tên GPU đầy đủ trên
-Linux cần file `pci.ids` (gói `hwdata` hoặc `pciutils`); thiếu thì hiện
-mã `[vendor:device]`.
+Note: integrated GPUs (Apple Silicon, Intel iGPU, ARM SoCs) share system
+memory, so the displayed "VRAM" is the total RAM. On Linux, a discrete card
+whose VRAM cannot be read (e.g. NVIDIA) will have its capacity hidden. The
+full GPU name on Linux needs the `pci.ids` file (from the `hwdata` or
+`pciutils` package); without it, the output falls back to `[vendor:device]`
+codes.
 
-## Màu sắc
+## Colors
 
-Toàn bộ màu dùng 16 mã ANSI chuẩn (`\x1b[30-37m`, `90-97m`) định nghĩa
-trong [`include/colors.h`](include/colors.h) — không hex cứng, nên tự
-động khớp theme của terminal đang dùng. Hàng chấm tròn cuối output là
-chính 8 màu ANSI cơ bản (0-7) của shell.
+All colors use the 16 standard ANSI codes (`\x1b[30-37m`, `90-97m`) defined
+in [`include/colors.h`](include/colors.h). There are no hardcoded hex
+values, so the output automatically matches your terminal's theme. The row of
+dots at the bottom of the output is the shell's 8 basic ANSI colors (0-7).
 
-| Vai trò | Macro | Mặc định |
+| Role | Macro | Default |
 |---|---|---|
-| Hình hoa | `COL_FLOWER` | bright magenta |
-| Khung box (`┌─├─└─`) | `COL_BOX` | gray |
-| Tiêu đề section | `COL_HEADER` | bright white |
-| Nhãn (CPU/GPU/RAM/...) | `COL_LABEL` | bright green |
-| Giá trị | `COL_VALUE` | white |
-| Thanh tiến trình (phần đầy/rỗng) | `COL_BAR_FULL` / `COL_BAR_EMPTY` | green / gray |
-| Tên user | `COL_NAME` | bold bright white |
+| Flower art | `COL_FLOWER` | bright magenta |
+| Box frame (`┌─├─└─`) | `COL_BOX` | gray |
+| Section title | `COL_HEADER` | bright white |
+| Label (CPU/GPU/RAM/...) | `COL_LABEL` | bright green |
+| Value | `COL_VALUE` | white |
+| Progress bar (filled/empty) | `COL_BAR_FULL` / `COL_BAR_EMPTY` | green / gray |
+| User name | `COL_NAME` | bold bright white |
 
-Muốn đổi màu, sửa trực tiếp các macro trong `colors.h` rồi build lại.
+To change a color, edit the macros in `colors.h` directly and rebuild.
 
-## Cài đặt nhanh
+## Quick install
 
-Cài bằng một lệnh (clone vào thư mục tạm, build, cài vào `/usr/local/bin`, rồi xóa thư mục tạm):
+Install with one command (clones into a temporary directory, builds, installs
+to `/usr/local/bin`, then deletes the temporary directory):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/purrseus/wtfetch/main/install.sh | sh
 ```
 
-Cài không cần sudo (vào `~/.local/bin`, nhớ thêm vào `PATH`):
+Install without sudo (into `~/.local/bin`; make sure it is in your `PATH`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/purrseus/wtfetch/main/install.sh | PREFIX=$HOME/.local sh
 ```
 
-## Build & chạy
+## Build & run
 
 ```sh
-make            # build ra file thực thi ./wtfetch
-make run        # build rồi chạy luôn
-sudo make install   # cài vào /usr/local/bin để gõ `wtfetch` ở bất kỳ đâu
+make            # build the ./wtfetch executable
+make run        # build, then run it
+sudo make install   # install to /usr/local/bin so you can run `wtfetch` anywhere
 sudo make uninstall
 make clean
 ```
 
-Yêu cầu:
+Requirements:
 
-- **macOS**: `clang` (Xcode Command Line Tools); framework `CoreFoundation`
-  và `IOKit` có sẵn.
-- **Linux**: `gcc` hoặc `clang` + `make` (vd. `sudo apt install build-essential`),
-  glibc hoặc musl; không cần thư viện ngoài.
+- **macOS**: `clang` (Xcode Command Line Tools). The `CoreFoundation` and
+  `IOKit` frameworks are included with the system.
+- **Linux**: `gcc` or `clang` + `make` (e.g. `sudo apt install build-essential`),
+  glibc or musl. No external libraries needed.
 
-Makefile tự nhận nền tảng qua `uname -s`. Có thể đổi trình biên dịch /
-prefix: `make CC=clang PREFIX=$HOME/.local`.
+The Makefile detects the platform with `uname -s`. You can override the
+compiler and prefix: `make CC=clang PREFIX=$HOME/.local`.
 
-## Cấu trúc project
+## Project structure
 
 ```
 wtfetch/
 ├── Makefile
+├── install.sh        # one-line installer
 ├── include/
-│   ├── ascii_art.h   # hình hoa ASCII (sửa trực tiếp nếu muốn chỉnh từng dòng)
-│   ├── colors.h      # bảng màu ANSI
-│   └── sysinfo.h     # struct + khai báo hàm lấy thông tin hệ thống
+│   ├── ascii_art.h   # ASCII flower art (edit it directly to adjust any line)
+│   ├── colors.h      # ANSI color palette
+│   └── sysinfo.h     # structs + declarations for the system info functions
 └── src/
-    ├── main.c        # dựng layout, in song song hình hoa + panel thông tin
-    └── sysinfo.c      # thu thập dữ liệu hệ thống (macOS + Linux) — CPU/GPU/RAM/Swap/Drive/Session
+    ├── main.c        # builds the layout, prints the flower and info panel side by side
+    └── sysinfo.c     # collects system data (macOS + Linux): CPU/GPU/RAM/Swap/Drive/Session
 ```
 
-## Tùy chỉnh hình hoa
+## Customizing the flower
 
-`include/ascii_art.h` là một mảng chuỗi C thuần, mỗi phần tử là một
-dòng của hình hoa. Sửa trực tiếp ký tự ở dòng nào thấy lệch là được,
-không cần đụng tới code logic.
+`include/ascii_art.h` is a plain C array of strings, where each element is
+one line of the flower. Edit the characters on any line that looks off. No
+logic code needs to change.
