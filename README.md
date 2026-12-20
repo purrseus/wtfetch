@@ -51,6 +51,20 @@ chính 8 màu ANSI cơ bản (0-7) của shell.
 
 Muốn đổi màu, sửa trực tiếp các macro trong `colors.h` rồi build lại.
 
+## Cài đặt nhanh
+
+Cài bằng một lệnh (clone vào thư mục tạm, build, cài vào `/usr/local/bin`, rồi xóa thư mục tạm):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/purrseus/wtfetch/main/install.sh | sh
+```
+
+Cài không cần sudo (vào `~/.local/bin`, nhớ thêm vào `PATH`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/purrseus/wtfetch/main/install.sh | PREFIX=$HOME/.local sh
+```
+
 ## Build & chạy
 
 ```sh
